@@ -1,7 +1,7 @@
 {
   "name": "plot-desktop",
   "productName": "Plot",
-  "version": "1.0.8",
+  "version": "1.0.10",
   "description": "Plot for your desktop, with a built-in MCP server for Claude and other AI assistants.",
   "author": "Rehema Solutions",
   "main": "main.cjs",
@@ -70,6 +70,14 @@
     "dmg": {
       "artifactName": "Plot-${version}-${arch}.dmg",
       "title": "Plot"
-    }
+    },
+    "protocols": [
+      {
+        "name": "Plot",
+        "schemes": [
+          "plot"
+        ]
+      }
+    ]
   }
 }

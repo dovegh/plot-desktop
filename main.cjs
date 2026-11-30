@@ -11,16 +11,85 @@ const MCP_PORT = Number(process.env.PLOT_MCP_PORT || 7331);
 const VERSION = app.getVersion();
 
 let win = null;
+/** A plot:// address waiting for a window to show it (a link clicked before Plot was running). */
+let pending = null;
+
+// Links shared out of Plot are ordinary https addresses, so they work for anyone. On a computer
+// with the app installed, the web page offers to hand the link over to it, and it arrives here
+// as plot://open?file=…&page=… — the same query, routed to the window instead of a browser tab.
+const SCHEME = 'plot';
+if (process.defaultApp) {
+  // Running from source (electron .): register this checkout, not the bare executable.
+  if (process.argv.length >= 2) app.setAsDefaultProtocolClient(SCHEME, process.execPath, [path.resolve(process.argv[1])]);
+} else {
+  app.setAsDefaultProtocolClient(SCHEME);
+}
+
+const linkIn = (argv) => (argv || []).find((a) => typeof a === 'string' && a.startsWith(`${SCHEME}://`)) || null;
+
+/** plot://open?file=X&page=Y → the same file and page on the site the window shows. */
+function toAppUrl(link) {
+  try {
+    const u = new URL(link);
+    const target = new URL(APP_URL);
+    u.searchParams.forEach((v, k) => target.searchParams.set(k, v));
+    return target.toString();
+  } catch {
+    return null; // not an address we can make sense of
+  }
+}
+
+function routeLink(link) {
+  const url = toAppUrl(link);
+  if (!url) return;
+  if (win && !win.isDestroyed()) void win.loadURL(url);
+  else pending = url; // no window yet: start() picks it up
+}
+
+// macOS delivers these as an event; Windows and Linux put them in the next launch's arguments.
+app.on('open-url', (e, url) => {
+  e.preventDefault();
+  routeLink(url);
+  void show();
+});
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.focus();
+  // Only one Plot runs, and every later double-click goes through here. It must always end with
+  // a window on screen: if the first run got as far as holding this lock but never managed to
+  // open one, a second click used to do nothing at all, and Plot looked like it would not start.
+  app.on('second-instance', (_e, argv) => {
+    const link = linkIn(argv);
+    if (link) routeLink(link);
+    void show();
   });
-  app.whenReady().then(start);
+  app.whenReady().then(() => show());
+}
+
+let opening = null;
+
+/** Bring Plot's window up — raising the one that exists, or building it if there is none. */
+async function show() {
+  if (win && !win.isDestroyed()) {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    return;
+  }
+  opening ??= start()
+    .catch((e) => {
+      // Never sit here alive and invisible: that holds the single-instance lock, so every
+      // attempt to open Plot after it would quit on the spot with nothing to show for it.
+      dialog.showErrorBox('Plot could not start', `${(e && e.message) || e}
+
+Try opening Plot again. If it keeps happening, restart the computer.`);
+      app.quit();
+    })
+    .finally(() => {
+      opening = null;
+    });
+  return opening;
 }
 
 function stdioScriptPath() {
@@ -159,8 +228,14 @@ function runAfterEffects(script, name) {
 }
 
 async function start() {
-  const mcp = createMcpServer({ port: MCP_PORT, getWindow: () => win, version: VERSION });
-  const started = await mcp.start();
+  // Claude's connection is worth having, but not worth the app for: if it cannot start, Plot
+  // still opens and says so once the window is up.
+  let started = { ok: false };
+  try {
+    started = await createMcpServer({ port: MCP_PORT, getWindow: () => win, version: VERSION }).start();
+  } catch (e) {
+    started = { ok: false, error: (e && e.message) || String(e) };
+  }
 
   win = new BrowserWindow({
     width: 1440,
@@ -223,6 +298,10 @@ async function start() {
   });
   win.on('closed', () => (win = null));
 
+  // Registering the same channel twice throws, and start() can run a second time if a window
+  // ever has to be rebuilt — so clear each one first. They are replaced, never doubled.
+  for (const ch of ['plot:connect-claude', 'plot:run-ae', 'plot:retry', 'plot:info']) ipcMain.removeHandler(ch);
+  ipcMain.removeAllListeners('plot:set-menu');
   ipcMain.handle('plot:connect-claude', () => connectClaude());
   ipcMain.handle('plot:run-ae', (e, script, name) => (win && e.sender === win.webContents ? runAfterEffects(String(script ?? ''), String(name ?? 'Plot')) : { ok: false }));
   ipcMain.on('plot:set-menu', (e, menus) => {
@@ -231,7 +310,17 @@ async function start() {
   ipcMain.handle('plot:retry', () => win && win.loadURL(APP_URL));
   ipcMain.handle('plot:info', () => ({ version: VERSION, mcpPort: MCP_PORT, mcpRunning: started.ok, configPath: claudeConfigPath() }));
 
-  await win.loadURL(APP_URL);
+  // A page that will not load is already handled by did-fail-load, which puts up the offline
+  // screen; the rejection here is only the fetch itself and must not abandon the rest of start().
+  // Opened by clicking a plot:// link while Plot was not running: go straight there.
+  const cold = linkIn(process.argv);
+  const firstUrl = (cold && toAppUrl(cold)) || pending || APP_URL;
+  pending = null;
+  try {
+    await win.loadURL(firstUrl);
+  } catch {
+    /* the offline screen has it */
+  }
 
   if (!started.ok) {
     void dialog.showMessageBox(win, {
