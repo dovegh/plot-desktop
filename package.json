@@ -1,7 +1,7 @@
 {
   "name": "plot-desktop",
   "productName": "Plot",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "description": "Plot for your desktop, with a built-in MCP server for Claude and other AI assistants.",
   "author": "Rehema Solutions",
   "main": "main.cjs",
@@ -27,7 +27,8 @@
       "preload.cjs",
       "mcp-server.cjs",
       "offline.html",
-      "build/icon.png"
+      "build/icon.png",
+      "update-check.cjs"
     ],
     "extraResources": [
       {

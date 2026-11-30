@@ -238,9 +238,42 @@ function runAfterEffects(script, name) {
 // Windows only. A Mac app may only replace itself if it is signed with an Apple Developer ID,
 // and Plot's Mac build is not, so on a Mac a new shell still comes from the download page.
 let updateReady = null;
+/** On a Mac: the .dmg to fetch for the waiting version (see macUpdates). */
+let macDownload = null;
+/** A Mac update was downloaded on request: open the disk image when it lands. */
+let openWhenDownloaded = null;
+
+/**
+ * A Mac can't swap itself (see above), so it does the next best thing: finds the newer release,
+ * and on "Download" fetches the right .dmg for this Mac and opens it. All that is left is to drag
+ * Plot into Applications.
+ */
+function macUpdates() {
+  const { macUpdate } = require('./update-check.cjs');
+  const check = async () => {
+    const found = await macUpdate(VERSION, process.arch);
+    if (!found) return;
+    updateReady = found.version;
+    macDownload = found;
+    if (win && !win.isDestroyed()) win.webContents.send('plot:shell-update', { version: found.version, manual: true });
+  };
+  void check();
+  setInterval(() => void check(), 6 * 60 * 60 * 1000);
+
+  for (const ch of ['plot:update-status', 'plot:install-update']) ipcMain.removeHandler(ch);
+  ipcMain.handle('plot:update-status', () => ({ ready: updateReady, manual: true }));
+  ipcMain.handle('plot:install-update', () => {
+    if (!macDownload || !win || win.isDestroyed()) return false;
+    openWhenDownloaded = macDownload.name;
+    win.webContents.downloadURL(macDownload.url);
+    return true;
+  });
+}
 
 function startUpdates() {
-  if (!app.isPackaged || process.platform !== 'win32') return;
+  if (!app.isPackaged) return;
+  if (process.platform === 'darwin') return macUpdates();
+  if (process.platform !== 'win32') return;
   let autoUpdater;
   try {
     ({ autoUpdater } = require('electron-updater'));
@@ -331,6 +364,11 @@ async function start() {
     item.setSavePath(file);
     item.once('done', (_ev, state) => {
       if (win && !win.isDestroyed()) win.webContents.send('plot:downloaded', { name: path.basename(file), ok: state === 'completed' });
+      // The Mac update someone asked for: open the disk image so the next step is in front of them.
+      if (state === 'completed' && openWhenDownloaded && item.getFilename() === openWhenDownloaded) {
+        openWhenDownloaded = null;
+        void shell.openPath(file);
+      }
     });
   });
   // Settings like the theme live in the page's storage, which Electron writes to disk lazily:
