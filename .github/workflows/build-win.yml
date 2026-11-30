@@ -19,6 +19,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # latest.yml and the .blockmap are what an installed Plot reads to update itself.
       - run: npx electron-builder --win nsis --x64 --publish never
       - name: Check the installer
         shell: bash
@@ -26,7 +27,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: plot-win
-          path: release/*.exe
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml
           compression-level: 0
           retention-days: 30
       - name: Add it to the release
@@ -36,7 +40,7 @@ jobs:
         run: |
           tag="v$(node -p "require('./package.json').version")"
           if gh release view "$tag" > /dev/null 2>&1; then
-            gh release upload "$tag" release/*.exe --clobber
+            gh release upload "$tag" release/*.exe release/*.blockmap release/latest.yml --clobber
           else
-            gh release create "$tag" release/*.exe --title "Plot $tag" --notes "Plot for Windows and Mac."
+            gh release create "$tag" release/*.exe release/*.blockmap release/latest.yml --title "Plot $tag" --notes "Plot for Windows and Mac."
           fi

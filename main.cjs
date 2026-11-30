@@ -227,6 +227,50 @@ function runAfterEffects(script, name) {
   return { ok: true };
 }
 
+// ---- updating the app itself -------------------------------------------------------------------
+//
+// Nearly everything in Plot is the website this window shows, and that updates the moment a new
+// version is published. This file and its neighbours are the exception: the part that opens the
+// window, runs the Claude connection and receives plot:// links. Until 1.0.11 the only way to
+// change them was to download and run the installer again. Now the app looks for a newer release
+// on GitHub, downloads it in the background, and puts it in place when you restart.
+//
+// Windows only. A Mac app may only replace itself if it is signed with an Apple Developer ID,
+// and Plot's Mac build is not, so on a Mac a new shell still comes from the download page.
+let updateReady = null;
+
+function startUpdates() {
+  if (!app.isPackaged || process.platform !== 'win32') return;
+  let autoUpdater;
+  try {
+    ({ autoUpdater } = require('electron-updater'));
+  } catch {
+    return; // a build without the updater: nothing to do
+  }
+  autoUpdater.autoDownload = true;
+  // Downloaded and not installed by the time you quit: it goes in then, on its own.
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('update-downloaded', (info) => {
+    updateReady = info.version;
+    if (win && !win.isDestroyed()) win.webContents.send('plot:shell-update', { version: info.version });
+  });
+  // Offline, GitHub down, a release still being built: none of that is the person's problem.
+  autoUpdater.on('error', () => {});
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  check();
+  setInterval(check, 6 * 60 * 60 * 1000);
+
+  for (const ch of ['plot:update-status', 'plot:install-update']) ipcMain.removeHandler(ch);
+  // The page may load after the download finished, so it can also ask.
+  ipcMain.handle('plot:update-status', () => ({ ready: updateReady }));
+  ipcMain.handle('plot:install-update', () => {
+    if (!updateReady) return false;
+    // Let the page's own "save first" finish answering before the app goes away.
+    setImmediate(() => autoUpdater.quitAndInstall(false, true));
+    return true;
+  });
+}
+
 async function start() {
   // Claude's connection is worth having, but not worth the app for: if it cannot start, Plot
   // still opens and says so once the window is up.
@@ -248,6 +292,8 @@ async function start() {
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      // The preload runs sandboxed and cannot ask the app its version, so it is handed over here.
+      additionalArguments: [`--plot-version=${VERSION}`],
       contextIsolation: true,
       sandbox: true,
     },
@@ -312,6 +358,8 @@ async function start() {
 
   // A page that will not load is already handled by did-fail-load, which puts up the offline
   // screen; the rejection here is only the fetch itself and must not abandon the rest of start().
+  startUpdates();
+
   // Opened by clicking a plot:// link while Plot was not running: go straight there.
   const cold = linkIn(process.argv);
   const firstUrl = (cold && toAppUrl(cold)) || pending || APP_URL;

@@ -1,14 +1,14 @@
 {
   "name": "plot-desktop",
   "productName": "Plot",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "description": "Plot for your desktop, with a built-in MCP server for Claude and other AI assistants.",
   "author": "Rehema Solutions",
   "main": "main.cjs",
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win nsis --x64",
+    "dist": "electron-builder --win nsis --x64 --publish never",
     "dist:mac": "electron-builder --mac --publish never"
   },
   "devDependencies": {
@@ -78,6 +78,16 @@
           "plot"
         ]
       }
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "dovegh",
+        "repo": "plot-desktop"
+      }
     ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

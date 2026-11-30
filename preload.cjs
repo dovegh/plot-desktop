@@ -4,7 +4,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('plotDesktop', {
   isDesktop: true,
   mcpPort: 7331,
-  version: '1.0.8',
+  // Passed in by the app (see additionalArguments): it used to be typed here and fell behind.
+  version: (process.argv.find((a) => a.startsWith('--plot-version=')) || '').slice('--plot-version='.length),
   connectClaude: () => ipcRenderer.invoke('plot:connect-claude'),
   info: () => ipcRenderer.invoke('plot:info'),
   retry: () => ipcRenderer.invoke('plot:retry'),
@@ -15,4 +16,8 @@ contextBridge.exposeInMainWorld('plotDesktop', {
   // The menu bar: Plot sends its menus; clicks come back as item ids.
   setMenu: (menus) => ipcRenderer.send('plot:set-menu', menus),
   onMenu: (cb) => ipcRenderer.on('plot:menu', (_e, id) => cb(id)),
+  // A newer version of the app itself has downloaded and goes in on restart (Windows).
+  onShellUpdate: (cb) => ipcRenderer.on('plot:shell-update', (_e, info) => cb(info)),
+  shellUpdateStatus: () => ipcRenderer.invoke('plot:update-status'),
+  installShellUpdate: () => ipcRenderer.invoke('plot:install-update'),
 });
